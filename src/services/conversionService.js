@@ -5,7 +5,7 @@ import {
   markdownFilesToDiagramOutputs,
   repositorySnapshotToDiagramOutputs,
   scanRootToDiagramOutputs
-} from '../../../../convert/src/converters.js';
+} from './converterCore.js';
 import { renderDiagramHtml } from './htmlRendererService.js';
 
 const outputTypes = {

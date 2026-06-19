@@ -1,14 +1,13 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanMarkdownFiles } from '../../../../convert/src/scanner.js';
+import { scanMarkdownFiles } from './converterCore.js';
 import { HttpError } from '../utils/httpError.js';
 import { convertProjectFolder } from './conversionService.js';
 import { extractSourceFacts } from './sourceFactService.js';
 
 const currentFile = fileURLToPath(import.meta.url);
-const repoRoot = path.resolve(path.dirname(currentFile), '../../../..');
-const webappRoot = path.join(repoRoot, 'webapp');
+const repoRoot = path.resolve(path.dirname(currentFile), '../../..');
 const diagramRoot = path.join(repoRoot, 'diagrams');
 const sourceExtensions = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']);
 const ignoredDirs = new Set(['.git', '.next', '.nuxt', '.turbo', 'build', 'coverage', 'diagrams', 'dist', 'node_modules', 'out', 'target']);
@@ -16,11 +15,11 @@ const ignoredDirs = new Set(['.git', '.next', '.nuxt', '.turbo', 'build', 'cover
 function resolveInputFolder(folderPath) {
   const requested = folderPath.trim();
   const resolved = path.resolve(repoRoot, requested);
-  if (resolved === webappRoot || resolved.startsWith(`${webappRoot}${path.sep}`)) {
-    throw new HttpError(400, 'Input folder must be outside webapp/');
-  }
-  if (!resolved.startsWith(`${repoRoot}${path.sep}`)) {
+  if (resolved !== repoRoot && !resolved.startsWith(`${repoRoot}${path.sep}`)) {
     throw new HttpError(400, 'Input folder must stay inside this project');
+  }
+  if (resolved === diagramRoot || resolved.startsWith(`${diagramRoot}${path.sep}`)) {
+    throw new HttpError(400, 'Generated diagram folders cannot be used as input');
   }
   return resolved;
 }

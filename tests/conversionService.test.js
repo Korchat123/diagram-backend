@@ -7,9 +7,10 @@ import { createFromGithub } from '../src/controllers/diagramController.js';
 import { convertDiagramText, convertMarkdownFiles } from '../src/services/conversionService.js';
 import { renderDiagramHtml } from '../src/services/htmlRendererService.js';
 import { convertLocalFolder } from '../src/services/localFolderService.js';
+import { extractSourceFacts } from '../src/services/sourceFactService.js';
 
 const currentFile = fileURLToPath(import.meta.url);
-const repoRoot = path.resolve(path.dirname(currentFile), '../../..');
+const repoRoot = path.resolve(path.dirname(currentFile), '../..');
 
 test('converts multiple markdown files to reversible mdmap and markdown', () => {
   const result = convertMarkdownFiles([
@@ -44,21 +45,21 @@ test('renders escaped readable html from shared converter for mdmap', () => {
   assert.match(css, /\.diagram-page/);
 });
 
-test('converts local folder and writes generated diagram files outside webapp', async () => {
-  const result = await convertLocalFolder('convert/docs');
+test('converts local folder and writes generated diagram files', async () => {
+  const result = await convertLocalFolder('backend/tests/fixtures/project');
 
-  assert.equal(result.outputFolder, 'diagrams/docs');
+  assert.equal(result.outputFolder, 'diagrams/project');
   assert.match(result.mdmap, /file architecture.md/);
   assert.match(result.diagram, /# architecture\.md/);
   assert.equal(result.outputs.markdown.content, result.markdown);
   assert.ok(result.diagrams.some((diagram) => diagram.id === 'folder-structure'));
   assert.ok(result.typedOutputFiles['folder-structure'].endsWith('folder-structure.mdmap'));
-  await access(path.join(repoRoot, 'diagrams/docs/docs.diagram'));
-  await access(path.join(repoRoot, 'diagrams/docs/docs.mdmap'));
-  await access(path.join(repoRoot, 'diagrams/docs/docs.html'));
-  await access(path.join(repoRoot, 'diagrams/docs/docs.css'));
-  await access(path.join(repoRoot, 'diagrams/docs/docs.md'));
-  await access(path.join(repoRoot, 'diagrams/docs/folder-structure.mdmap'));
+  await access(path.join(repoRoot, 'diagrams/project/project.diagram'));
+  await access(path.join(repoRoot, 'diagrams/project/project.mdmap'));
+  await access(path.join(repoRoot, 'diagrams/project/project.html'));
+  await access(path.join(repoRoot, 'diagrams/project/project.css'));
+  await access(path.join(repoRoot, 'diagrams/project/project.md'));
+  await access(path.join(repoRoot, 'diagrams/project/folder-structure.mdmap'));
 });
 
 test('converts example diagram text back to AI-readable markdown', () => {
@@ -144,6 +145,126 @@ test('classifies frontend and backend GitHub pair by repository names', async ()
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('resolves inline route handlers and middleware in a full-stack monorepo', () => {
+  const facts = extractSourceFacts([
+    {
+      path: 'backend/src/middleware/auth.js',
+      content: 'export function requireAuth(req, res, next) { next(); }\nexport function requireAdmin(req, res, next) { next(); }'
+    },
+    {
+      path: 'backend/src/routes/admin.routes.js',
+      content: `import User from '../models/User.js';
+        import { requireAuth, requireAdmin } from '../middleware/auth.js';
+        router.get('/users', requireAuth, requireAdmin, async (req, res, next) => {
+          try { const users = await User.find(); res.json(users); } catch (error) { next(error); }
+        });`
+    },
+    {
+      path: 'backend/src/models/User.js',
+      content: "export default mongoose.model('User', new Schema({ name: String }));"
+    }
+  ]);
+
+  assert.deepEqual(facts.routes[0].middleware, ['requireAuth', 'requireAdmin']);
+  assert.equal(facts.routes[0].handler, 'returns users');
+  assert.deepEqual(facts.routes[0].dataStores, [{ name: 'User', path: 'backend/src/models/User.js' }]);
+  assert.deepEqual(facts.middlewares.map(({ name, path }) => [name, path]), [
+    ['requireAuth', 'backend/src/middleware/auth.js'],
+    ['requireAdmin', 'backend/src/middleware/auth.js']
+  ]);
+  assert.deepEqual(facts.controllers[0], {
+    path: 'backend/src/routes/admin.routes.js',
+    name: 'returns users',
+    inline: true,
+    routeKey: 'backend/src/routes/admin.routes.js:GET:/users'
+  });
+  assert.ok(!facts.controllers.some((controller) => controller.name === 'next'));
+});
+
+test('keeps route files beyond the former diagram limit', () => {
+  const files = Array.from({ length: 16 }, (_, index) => ({
+    path: `backend/src/routes/route-${index}.routes.js`,
+    content: `router.get('/route-${index}', async (_req, res) => { res.json({ item${index}: true }); });`
+  }));
+  const facts = extractSourceFacts(files);
+
+  assert.equal(facts.routes.length, 16);
+  assert.equal(facts.controllers.length, 16);
+  assert.ok(facts.routes.some((route) => route.path.endsWith('route-15.routes.js')));
+});
+
+test('links CommonJS route handlers to required model files', () => {
+  const facts = extractSourceFacts([
+    {
+      path: 'api/routes/orderRoutes.js',
+      content: `const Order = require('../models/Order');
+        router.get('/orders', async (_req, res) => {
+          const orders = await Order.find();
+          res.json(orders);
+        });`
+    },
+    {
+      path: 'api/models/Order.js',
+      content: `module.exports = mongoose.model('Order', new Schema({ total: Number }));`
+    }
+  ]);
+
+  assert.equal(facts.routes[0].handler, 'returns orders');
+  assert.deepEqual(facts.routes[0].dataStores, [{ name: 'Order', path: 'api/models/Order.js' }]);
+});
+
+test('links imported feature-module controllers to colocated models', () => {
+  const facts = extractSourceFacts([
+    {
+      path: 'shop-backend/src/routes/order.js',
+      content: `import { getOrders } from '../modules/orders/orderController.js';
+        router.get('/', getOrders);`
+    },
+    {
+      path: 'shop-backend/src/modules/orders/orderController.js',
+      content: `import Order from './Order.js';
+        export async function getOrders(_req, res) {
+          const orders = await Order.find();
+          res.json(orders);
+        }`
+    },
+    {
+      path: 'shop-backend/src/modules/orders/Order.js',
+      content: `export default mongoose.model('Order', new Schema({ total: Number }));`
+    }
+  ]);
+
+  assert.equal(facts.routes[0].handlerPath, 'shop-backend/src/modules/orders/orderController.js');
+  assert.deepEqual(facts.routes[0].dataStores, [{ name: 'Order', path: 'shop-backend/src/modules/orders/Order.js' }]);
+});
+
+test('resolves imported controllers when frontend and backend repositories are merged', () => {
+  const facts = extractSourceFacts([
+    {
+      path: 'example/shop-backend/src/middleware/auth.js',
+      content: 'export function authenticate(req, res, next) { next(); }'
+    },
+    {
+      path: 'example/shop-backend/src/controllers/orderController.js',
+      content: 'export async function listOrders(req, res) { res.json([]); }'
+    },
+    {
+      path: 'example/shop-backend/src/routes/orderRoutes.js',
+      content: `import { authenticate } from '../middleware/auth.js';
+        import { listOrders } from '../controllers/orderController.js';
+        router.get('/orders', authenticate, listOrders);`
+    },
+    {
+      path: 'example/shop-frontend/src/pages/Orders.jsx',
+      content: "export default function Orders() { fetch('/api/orders'); return null; }"
+    }
+  ]);
+
+  assert.ok(facts.components.some((component) => component.path.includes('shop-frontend')));
+  assert.ok(facts.middlewares.some((middleware) => middleware.name === 'authenticate' && middleware.path.endsWith('/middleware/auth.js')));
+  assert.ok(facts.controllers.some((controller) => controller.name === 'listOrders' && controller.path.endsWith('/controllers/orderController.js')));
 });
 
 async function callCreateFromGithub(repoUrls) {

@@ -1,4 +1,4 @@
-import { diagramTextToHtml } from '../../../../convert/src/converters.js';
+import { diagramTextToHtml } from './converterCore.js';
 
 export function renderDiagramHtml(mdmap) {
   const html = diagramTextToHtml(mdmap);

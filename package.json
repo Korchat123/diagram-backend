@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/controllers/diagramController.js && node --check src/controllers/repositoryController.js && node --check src/services/githubService.js && node --check src/services/diagramService.js && node --check src/services/conversionService.js && node --check src/services/htmlRendererService.js && node --check src/services/localFolderService.js",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/controllers/diagramController.js && node --check src/controllers/repositoryController.js && node --check src/services/githubService.js && node --check src/services/diagramService.js && node --check src/services/converterCore.js && node --check src/services/conversionService.js && node --check src/services/htmlRendererService.js && node --check src/services/localFolderService.js && node --check src/services/sourceFactService.js",
     "test": "node --test"
   },
   "dependencies": {
